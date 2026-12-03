@@ -213,6 +213,8 @@ let session=load("upperfumes_session",null), cart=load("upperfumes_cart",{}), wc
 function load(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
 function save(){try{if(!CLOUD){localStorage.setItem(KEY,JSON.stringify(S));localStorage.setItem("upperfumes_session",JSON.stringify(session))}localStorage.setItem("upperfumes_cart",JSON.stringify(cart))}catch(e){}
   if(CLOUD&&isAdmin()&&SNAP){clearTimeout(syncT);syncT=setTimeout(sync,500)}}
+/* domicilio / envío: es un servicio, no maneja stock */
+function esServ(p){return !!p&&(p.servicio||/domicil|env[ií]o/i.test((p.brand||"")+" "+(p.name||"")))}
 /* ===================== NUBE (Supabase) =====================
    Datos compartidos entre todos los dispositivos. La seguridad la pone la base de datos:
    los clientes solo pueden ver el catálogo y sus propios pedidos; lo de administración solo lo ve un admin. */
@@ -924,7 +926,7 @@ function makeInvoice({id,cliente,tel,tipo,items,estado,metodo,origen,desc}){
   const inv={id:id||("FV-"+String(S.seq++).padStart(4,"0")),fecha:today(),cliente,tel:tel||"",tipo,metodo:metodo||"Por definir",estado,origen:origen||"admin",
     items:items.map(i=>{const p=P(i.pid);const o={pid:i.pid,name:p.brand+" "+p.name,qty:i.qty,price:i.price,cost:p.compra};if(i.especial){o.lista=i.lista;o.especial=true}if(i.antes>i.price)o.antes=i.antes;return o})};
   if(desc&&desc.v>0)inv.desc={t:desc.t,v:desc.v};aplicarDesc(inv);
-  inv.items.forEach(i=>{const p=P(i.pid);p.stock=Math.max(0,p.stock-i.qty)});
+  inv.items.forEach(i=>{const p=P(i.pid);if(!esServ(p))p.stock=Math.max(0,p.stock-i.qty)});
   S.invoices.unshift(inv);save();return inv;
 }
 /* sin sesión: elegir cómo pedir */
@@ -1140,7 +1142,7 @@ function totals(m){
   return{ventas,costo,bruta:ventas-costo,gastos,neta:ventas-costo-gastos,compras,cxc,n:inv.length,vendido,recibido:m?recibido(m):0};
 }
 function aResumen(){
-  const m=month(today()),t=totals(m),valInv=S.products.reduce((a,p)=>a+p.stock*p.compra,0),low=S.products.filter(p=>p.stock<=3);
+  const m=month(today()),t=totals(m),valInv=S.products.reduce((a,p)=>a+p.stock*p.compra,0),low=S.products.filter(p=>p.stock<=3&&!esServ(p));
   $("ab").innerHTML=`<div class="kpis">
    <div class="kpi"><span>Vendido del mes</span><b class="g">${cop(t.vendido)}</b><small>Todo lo facturado</small></div><div class="kpi"><span>Recibido del mes</span><b class="g">${cop(t.recibido)}</b><small>Plata que entró, con abonos</small></div>
    <div class="kpi"><span>Por cobrar</span><b>${cop(t.cxc)}</b>${(()=>{const v=S.invoices.filter(i=>{const x=venceInfo(i);return x&&x.n<0}).length;return v?`<small style="color:var(--bad)">${v} vencida${v>1?"s":""}</small>`:""})()}</div><div class="kpi"><span>Utilidad neta del mes</span><b class="${t.neta<0?"neg":""}">${cop(t.neta)}</b></div>
@@ -1164,7 +1166,7 @@ function invList(){
   const q=($("iq").value||"").toLowerCase(),nO=S.products.filter(p=>p.oculto).length;
   if($("ivf"))$("ivf").innerHTML=[["todos","Todos"],["vis","Publicados"],["ocu",`Ocultos (${nO})`]].map(([k,t])=>`<button class="chip" aria-pressed="${IVF===k}" onclick="IVF='${k}';invList()">${t}</button>`).join("");
   $("il").innerHTML=S.products.filter(p=>(IVF==="todos"||(IVF==="ocu")===!!p.oculto)&&(p.brand+" "+p.name+" "+p.proveedor).toLowerCase().includes(q)).map(p=>{const mg=p.publico?Math.round((p.publico-p.compra)/p.publico*100):0;
-   return `<div class="inv"><div class="inv-top"><div class="thumb">${visual(p,26)}</div><div class="grow"><b>${esc(p.brand)} ${esc(p.name)}</b>${p.oculto?`<span class="oc-tag">Oculto</span>`:""}<small>${p.ml} ml · ${esc(p.cat)}${p.oculto&&!p.publico?" · sin precio":""}</small></div><b class="${p.stock===0?"stock-out":p.stock<=3?"stock-low":""}">${p.stock} uds</b></div>
+   return `<div class="inv"><div class="inv-top"><div class="thumb">${visual(p,26)}</div><div class="grow"><b>${esc(p.brand)} ${esc(p.name)}</b>${p.oculto?`<span class="oc-tag">Oculto</span>`:""}<small>${p.ml} ml · ${esc(p.cat)}${p.oculto&&!p.publico?" · sin precio":""}</small></div>${esServ(p)?`<b>Servicio</b>`:`<b class="${p.stock===0?"stock-out":p.stock<=3?"stock-low":""}">${p.stock} uds</b>`}</div>
    <div class="inv-grid"><div><span>Compra</span><b>${cop(p.compra)}</b></div><div><span>Público</span><b>${cop(p.publico)}</b></div><div><span>Mayor</span><b>${cop(p.mayor)}</b></div></div>
    <div class="inv-foot"><span>${esc(p.proveedor)} · ganancia ${cop(p.publico-p.compra)} (${mg}%)${p.mayor?` · al mayor ${cop(p.mayor-p.compra)}`:""}${p.promo?` · promo −${p.promo}%`:""}</span><button onclick="formProducto(${p.id})">Editar</button></div></div>`}).join("");
 }
@@ -1423,7 +1425,7 @@ function psRes(key){const raw=norm(($("ps_"+key)||{}).value).trim(),q=raw.split(
 const psLim=()=>1e9;
 function psList(key){const d=$("psd_"+key),c=PSCB[key];if(!d||!c)return;const l=psRes(key),q=$("ps_"+key).value.trim(),n=psLim(key);
   c.sel=Math.min(c.sel,Math.max(0,Math.min(l.length,n)-1));d.hidden=false;d.classList.add("all");if(!d._wg){d._wg=1;d.addEventListener("wheel",e=>{const up=e.deltaY<0,top=d.scrollTop<=0,bot=d.scrollTop+d.clientHeight>=d.scrollHeight-1;if((up&&top)||(!up&&bot))e.preventDefault()},{passive:false})}
-  d.innerHTML=l.length?l.slice(0,n).map((p,k)=>`<button type="button" class="${k===c.sel?"on ":""}${p.stock<=0?"out":""}" onmousedown="event.preventDefault()" onclick="psPick('${key}',${p.id})"><span class="pb-th">${visual(p,20)}</span><span class="ps-tx"><b>${esc(p.name)}</b><small>${esc(p.brand)} · ${p.ml} ml${p.stock<=0?" · Agotado":""}</small></span><span class="ps-pr">${cop(c.tipo==="mayor"?p.mayor:price(p))}</span></button>`).join(""):`<p class="ps-more">Sin resultados para "${esc(q)}"</p>`}
+  d.innerHTML=l.length?l.slice(0,n).map((p,k)=>`<button type="button" class="${k===c.sel?"on ":""}${p.stock<=0&&!esServ(p)?"out":""}" onmousedown="event.preventDefault()" onclick="psPick('${key}',${p.id})"><span class="pb-th">${visual(p,20)}</span><span class="ps-tx"><b>${esc(p.name)}</b><small>${esServ(p)?"Servicio":`${esc(p.brand)} · ${p.ml} ml${p.stock<=0?" · Agotado":""}`}</small></span><span class="ps-pr">${cop(c.tipo==="mayor"?p.mayor:price(p))}</span></button>`).join(""):`<p class="ps-more">Sin resultados para "${esc(q)}"</p>`}
 function psKey(e,key){const c=PSCB[key],l=psRes(key).slice(0,psLim(key));
   if(e.key==="ArrowDown"){e.preventDefault();c.sel=Math.min(l.length-1,c.sel+1);psList(key);psSee(key)}
   else if(e.key==="ArrowUp"){e.preventDefault();c.sel=Math.max(0,c.sel-1);psList(key);psSee(key)}
@@ -1479,7 +1481,7 @@ async function saveFactura(vv){
   if(lines.some(l=>(l.dd||0)>=fPr(l,v.tipo)))return E("El descuento de un perfume no puede ser igual o mayor a su precio.");
   if(num(v.dv)>0&&v.dt==="pct"&&num(v.dv)>=100)return E("El descuento en % debe ser menor a 100.");
   const need={};lines.forEach(l=>need[l.pid]=(need[l.pid]||0)+l.qty);
-  for(const k in need){if(P(k).stock<need[k])return E(`No hay stock suficiente de ${P(k).name} (quedan ${P(k).stock}).`)}
+  for(const k in need){if(!esServ(P(k))&&P(k).stock<need[k])return E(`No hay stock suficiente de ${P(k).name} (quedan ${P(k).stock}).`)}
   let nid;try{nid=await nuevoIdFactura()}catch(e){return E("No se pudo crear el número de factura: "+sbErr(e))}
   const inv=makeInvoice({id:nid,cliente:v.c.trim(),tel:v.t,tipo:v.tipo,metodo:v.e==="pagada"?v.m:"Por definir",estado:v.e,desc:num(v.dv)>0?{t:v.dt,v:num(v.dv)}:null,items:lines.map(l=>{const lp=listPrice(l.pid,v.tipo),pr=fPr(l,v.tipo),dd=l.dd||0;return{pid:l.pid,qty:l.qty,price:pr-dd,antes:dd?pr:0,lista:lp,especial:pr!==lp}})});
   if(v.vence&&v.e!=="pagada"){inv.vence=v.vence;save()}
@@ -1565,7 +1567,7 @@ function verFactura(id,keep){
 }
 async function attachFV(id,inp){const f=inp.files&&inp.files[0];if(!f)return;try{const b=await compress(f),pid="v"+Date.now();if(!await fotoPut(pid,b))return toast("No se pudo guardar la foto");S.invoices.find(x=>x.id===id).photoId=pid;save();verFactura(id);if(atab==="facturas")aFact();toast("Foto adjuntada")}catch(e){toast("No se pudo leer esa imagen")}}
 function setEstado(id,e){const i=S.invoices.find(x=>x.id===id);
-  if(e==="anulada")i.items.forEach(x=>{const p=P(x.pid);if(p)p.stock+=x.qty});
+  if(e==="anulada")i.items.forEach(x=>{const p=P(x.pid);if(p&&!esServ(p))p.stock+=x.qty});
   if(e==="pagada"&&$("pm")){if(!$("pm").value)return toast("Selecciona el método de pago");i.metodo=$("pm").value}
   if(e==="pagada"&&i.estado!=="pagada"){const m=Math.max(0,i.total-abonado(i));if(m)cajaMov("in",m,`Factura ${i.id} · ${i.cliente} (${i.metodo})`,{fv:i.id,pago:1})}
   addLog(i,[e==="pagada"?`Marcada como pagada (${i.metodo})`:"Factura anulada, stock devuelto"]);
@@ -1610,7 +1612,7 @@ function saveEdit(){const i=S.invoices.find(x=>x.id===EF.id),v=efv();EF.v=v;
   if(EF.lines.some(l=>l.price-(l.dd||0)<=0))return $("err").textContent="Hay un producto con precio en cero.";
   // stock: devolvemos lo que tenía la factura y descontamos lo nuevo
   const back={},need={};i.items.forEach(x=>back[x.pid]=(back[x.pid]||0)+x.qty);EF.lines.forEach(l=>need[l.pid]=(need[l.pid]||0)+l.qty);
-  for(const k in need){const disp=P(k).stock+(back[k]||0);if(disp<need[k])return $("err").textContent=`No hay stock suficiente de ${P(k).name} (disponibles ${disp}).`}
+  for(const k in need){const disp=P(k).stock+(back[k]||0);if(!esServ(P(k))&&disp<need[k])return $("err").textContent=`No hay stock suficiente de ${P(k).name} (disponibles ${disp}).`}
   const ch=[];const nm=pid=>{const p=P(pid);return p?p.brand+" "+p.name:"Producto"};
   if(v.c.trim()!==i.cliente)ch.push(`Cliente: ${i.cliente} → ${v.c.trim()}`);
   if((v.t||"")!==(i.tel||""))ch.push(`Celular: ${i.tel||"—"} → ${v.t||"—"}`);
@@ -1629,8 +1631,8 @@ function saveEdit(){const i=S.invoices.find(x=>x.id===EF.id),v=efv();EF.v=v;
   if(dAnt!==dNue)ch.push(`Descuento general: ${dAnt} → ${dNue}`);
   if(!ch.length){toast("No hiciste cambios");return verFactura(i.id)}
   const oldTot=i.total;
-  for(const k in back){const p=P(k);if(p)p.stock+=back[k]}
-  for(const k in need){P(k).stock-=need[k]}
+  for(const k in back){const p=P(k);if(p&&!esServ(p))p.stock+=back[k]}
+  for(const k in need){if(!esServ(P(k)))P(k).stock-=need[k]}
   const estAntes=i.estado,salAntes=Math.max(0,oldTot-abonado(i));
   i.cliente=v.c.trim();i.tel=v.t;if((v.dir||"").trim())i.dir=v.dir.trim();else delete i.dir;i.tipo=v.tipo;i.metodo=v.m;i.estado=v.e;if(v.f)i.fecha=v.f;
   i.items=ord.map(k=>{const l=nw[k],p=P(k),prev=old[k];const lp=listPrice(+k,v.tipo);const o={pid:+k,name:nm(+k),qty:l.qty,price:l.price,cost:prev?prev.cost:p.compra,lista:lp,especial:l.base!==lp};if(l.dd>0)o.antes=l.base;return o});
@@ -1643,7 +1645,7 @@ function saveEdit(){const i=S.invoices.find(x=>x.id===EF.id),v=efv();EF.v=v;
 function borrarFactura(id){const i=S.invoices.find(x=>x.id===id);
   const mot=prompt(`¿Eliminar ${id} de ${i.cliente} por ${cop(i.total)}?\n${i.estado!=="anulada"?"El stock vuelve al inventario.\n":""}Queda guardado en el registro de cambios.\n\nEscribe el motivo (o deja vacío) y presiona Aceptar:`,"");
   if(mot===null)return;
-  if(i.estado!=="anulada")i.items.forEach(x=>{const p=P(x.pid);if(p)p.stock+=x.qty});
+  if(i.estado!=="anulada")i.items.forEach(x=>{const p=P(x.pid);if(p&&!esServ(p))p.stock+=x.qty});
   S.invLog=S.invLog||[];S.invLog.unshift({fecha:ahora(),usuario:quien(),factura:i.id,cliente:i.cliente,accion:"eliminada",cambios:[`Factura eliminada (${stName(i.estado).toLowerCase()}, total ${cop(i.total)})`,...i.items.map(x=>`${x.qty} x ${x.name} a ${cop(x.price)}`)],motivo:(mot||"").trim(),copia:i});
   S.invoices=S.invoices.filter(x=>x.id!==id);S.caja=(S.caja||[]).filter(x=>!(x.ref&&x.ref.fv===id));save();closeSheet();renderAdmin();toast("Factura "+id+" eliminada")}
 function trackHTML(i){const cur=envOf(i),ci=ENVIO.findIndex(e=>e[0]===cur),h=i.envioHist||[];
@@ -1677,7 +1679,7 @@ function verRegistro(){const l=S.invLog||[];
   openSheet(`<h3 class="t">Registro de cambios</h3><p class="hint">Ediciones, cambios de estado y facturas eliminadas, con fecha, hora y usuario.</p>
   ${l.length?l.map((e,k)=>`<div class="row" style="align-items:flex-start"><div class="grow"><b style="font-weight:500">${esc(e.factura)} · ${esc(e.cliente||"")} <span class="pill ${e.accion==="eliminada"?"bad":"warn"}">${e.accion==="eliminada"?"Eliminada":"Editada"}</span></b><small>${fdt(e.fecha)} · ${esc(e.usuario)}<br>${e.cambios.map(esc).join("<br>")}${e.motivo?`<br><i>Motivo: ${esc(e.motivo)}</i>`:""}</small>${e.accion==="eliminada"&&e.copia&&!S.invoices.some(x=>x.id===e.factura)?`<button class="ghost" style="margin:4px 0 0;padding:0" onclick="restaurarFactura(${k})">Restaurar esta factura</button>`:""}</div></div>`).join(""):`<p class="empty">Todavía no hay cambios registrados.</p>`}`)}
 function restaurarFactura(k){const e=S.invLog[k],i=JSON.parse(JSON.stringify(e.copia));
-  if(i.estado!=="anulada"){for(const x of i.items){const p=P(x.pid);if(!p||p.stock<x.qty)return toast(`No hay stock de ${x.name} para restaurarla`)}i.items.forEach(x=>P(x.pid).stock-=x.qty)}
+  if(i.estado!=="anulada"){for(const x of i.items){const p=P(x.pid);if(!p||(!esServ(p)&&p.stock<x.qty))return toast(`No hay stock de ${x.name} para restaurarla`)}i.items.forEach(x=>{if(!esServ(P(x.pid)))P(x.pid).stock-=x.qty})}
   S.invoices.unshift(i);S.invoices.sort((a,b)=>b.id.localeCompare(a.id));addLog(i,["Factura restaurada después de eliminarla"]);cuAuto(i);save();renderAdmin();toast("Factura "+i.id+" restaurada");verFactura(i.id)}
 const PRE={};
 function invImage(id){const i=S.invoices.find(x=>x.id===id);
@@ -2352,7 +2354,7 @@ function cuEnvio(i){if(!i.reserva)return;cuSync();cuAuto(i)}
 function cuReservas(){const fv={},un=new Map(),O=cuOrd();O.forEach(cuUds);
   const libres=[];O.forEach(c=>c.uds.forEach(u=>{if(u.e==="s")libres.push(u)}));
   S.invoices.filter(i=>i.reserva&&cuFvOk(i)&&!cuSale(i)).sort((a,b)=>(a.fecha||"").localeCompare(b.fecha||"")||String(a.id).localeCompare(String(b.id))).forEach(i=>{fv[i.id]={};
-    i.items.forEach(x=>{let ya=0;O.forEach(c=>c.uds.forEach(u=>{if(u.e==="v"&&u.fv===i.id&&u.pid===x.pid)ya++}));let ok=ya,need=x.qty-ya;
+    i.items.forEach(x=>{if(esServ(P(x.pid)))return;let ya=0;O.forEach(c=>c.uds.forEach(u=>{if(u.e==="v"&&u.fv===i.id&&u.pid===x.pid)ya++}));let ok=ya,need=x.qty-ya;
       for(const u of libres){if(need<=0)break;if(u.pid===x.pid&&!un.has(u)){un.set(u,i.id);ok++;need--}}
       fv[i.id][x.pid]={ok,falta:Math.max(0,need)}})});
   return{fv,un}}
@@ -2362,7 +2364,7 @@ function reservaBox(i){if(!i.reserva||!cuFvOk(i)||cuSale(i)||!isAdmin())return "
 /* ¿lo tenemos en stock? (solo para pedidos sin enviar) */
 let RSC=null,RST=0;const rsCache=()=>{if(!RSC||Date.now()-RST>1500){RSC=cuReservas();RST=Date.now()}return RSC};
 /* por perfume: cuántos de esa factura tenemos (apartados o ya asignados de una compra) */
-function stockItems(i){const r=rsCache().fv[i.id];return i.items.map(x=>{let ok;if(r&&r[x.pid])ok=r[x.pid].ok;else{ok=0;S.purchases.forEach(c=>(c.uds||[]).forEach(u=>{if(u.e==="v"&&u.fv===i.id&&u.pid===x.pid)ok++}))}return{name:x.name,qty:x.qty,ok:Math.min(ok,x.qty)}})}
+function stockItems(i){const r=rsCache().fv[i.id];return i.items.filter(x=>!esServ(P(x.pid))).map(x=>{let ok;if(r&&r[x.pid])ok=r[x.pid].ok;else{ok=0;S.purchases.forEach(c=>(c.uds||[]).forEach(u=>{if(u.e==="v"&&u.fv===i.id&&u.pid===x.pid)ok++}))}return{name:x.name,qty:x.qty,ok:Math.min(ok,x.qty)}})}
 function stockPill(i){if(!isAdmin()||i.estado==="anulada"||cuSale(i)||!S.purchases.length)return "";if(!stockItems(i).some(x=>x.ok))return "";
   return ` <span class="pill ok st-pill" role="button" tabindex="0" onclick="stockLista(event,'${i.id}')">En stock</span>`}
 function stockLista(ev,id){ev.stopPropagation();const row=ev.target.closest(".row"),nx=row&&row.nextElementSibling;
@@ -2370,4 +2372,4 @@ function stockLista(ev,id){ev.stopPropagation();const row=ev.target.closest(".ro
   const d=document.createElement("div");d.className="st-list";d.innerHTML=stockItems(i).map(x=>`<div><span>${esc(x.name)}${x.qty>1?" ×"+x.qty:""}</span>${x.ok>=x.qty?`<b class="cu-ok">En stock</b>`:x.ok?`<b class="cu-ok">${x.ok} de ${x.qty} en stock</b>`:`<b class="st-no">Falta comprar</b>`}</div>`).join("");row.after(d)}
 /* en el formulario: cuántos hay libres de ese perfume (sin apartar para otra factura) */
 function libresDe(pid,fid){const R=rsCache();let n=0;S.purchases.forEach(c=>(c.uds||[]).forEach(u=>{if(u.pid!==pid)return;if(u.e==="s"&&(!R.un.get(u)||R.un.get(u)===fid))n++;else if(fid&&u.e==="v"&&u.fv===fid)n++}));return n}
-const libresTxt=(pid,fid)=>{if(!isAdmin()||!S.purchases.length)return "";const n=libresDe(pid,fid);return `<small class="st-tag ${n?"ok":""}">${n?"En stock ("+n+")":"Sin stock"}</small>`};
+const libresTxt=(pid,fid)=>{if(!isAdmin()||!S.purchases.length||esServ(P(pid)))return "";const n=libresDe(pid,fid);return `<small class="st-tag ${n?"ok":""}">${n?"En stock ("+n+")":"Sin stock"}</small>`};
