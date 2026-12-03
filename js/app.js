@@ -354,7 +354,7 @@ async function migrarLocal(){let L;try{L=JSON.parse(localStorage.getItem("upperf
 const $=id=>document.getElementById(id);
 const cop=n=>"$"+Math.round(n||0).toLocaleString("es-CO");
 const P=id=>S.products.find(p=>p.id==id);
-const VIS=()=>S.products.filter(p=>!p.oculto);   // productos publicados (los ocultos solo los ve el administrador en Inventario)
+const VIS=()=>S.products.filter(p=>!p.oculto&&!esServ(p));   // productos publicados (los ocultos solo los ve el administrador en Inventario)
 const price=p=>p.promo?p.publico*(1-p.promo/100):p.publico;
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const num=v=>parseInt(String(v).replace(/\D/g,""))||0;
@@ -1437,6 +1437,8 @@ function psClose(key){const d=$("psd_"+key);if(d)d.hidden=true}
 function psPick(key,id){const c=PSCB[key];c.done=true;c.cb(id)}
 const psFocus=k=>setTimeout(()=>{const i=$("ps_"+k);if(i)i.focus()},40);
 const fPr=(l,tipo)=>l.op&&l.price>0?l.price:listPrice(l.pid,tipo);
+/* promo de la tienda (ej. Black Friday): en la factura sale el precio normal tachado */
+function precioAntes(l,tipo){const p=P(l.pid);return !l.op&&tipo!=="mayor"&&p&&p.promo>0&&p.publico>price(p)?p.publico:0}
 /* descuento por perfume en $ (c/u) o en % del precio */
 function ddSet(l,val,base){const n=num(val||0);if(l.dt==="pct"){l.dv=Math.min(n,100);l.dd=Math.round(base*l.dv/100)}else{delete l.dv;l.dd=Math.min(n,base)}}
 function formFactura(){leadConv=null;RSTOP=null;lines=[];FV={blob:null,url:null};drawFactura()}
@@ -1450,7 +1452,7 @@ function drawFactura(keep){
   <div class="two"><div><label for="vTi">Tipo de venta</label><select class="f" id="vTi" onchange="drawFactura(fv())"><option value="detal" ${v.tipo==="detal"?"selected":""}>Detal</option><option value="mayor" ${v.tipo==="mayor"?"selected":""}>Por mayor</option></select></div>
   <div><label for="vE">Estado</label><select class="f" id="vE" onchange="drawFactura(fv())"><option value="pendiente" ${v.e!=="pagada"?"selected":""}>Pendiente</option><option value="pagada" ${v.e==="pagada"?"selected":""}>Pagada</option></select></div></div>
   <label>Productos</label>${lines.map((l,i)=>{const lp=listPrice(l.pid,v.tipo),esp=l.op&&l.price>0&&l.price!==lp;return `<div class="li-wrap${l.op?" op":""}"><div class="line-item">${pickBtn(l.pid,"fl"+i,id=>{const v=fv();lines[i].pid=id;lines[i].op=0;delete lines[i].price;drawFactura(v)},v.tipo)}<input class="f" inputmode="numeric" value="${l.qty}" aria-label="Cantidad" onchange="lines[${i}].qty=Math.max(1,num(this.value));drawFactura(fv())"><button class="x" aria-label="Quitar" onclick="lines.splice(${i},1);drawFactura(fv())">×</button></div>
-   <div class="li-px">${l.op?`<span class="li-ed"><input class="f li-in" id="fp${i}" inputmode="numeric" aria-label="Precio unitario" value="${l.price||lp}" onchange="lines[${i}].price=num(this.value);drawFactura(fv())"><small>c/u</small>${esp?`<span class="li-tag">Especial</span>`:""}</span><button class="li-lk" onclick="lines[${i}].op=0;delete lines[${i}].price;drawFactura(fv())">Usar precio normal</button>`:`<span>${cop(lp)} c/u ${libresTxt(l.pid)}</span><button class="li-lk" onclick="lines[${i}].op=1;lines[${i}].price=${lp};drawFactura(fv());setTimeout(()=>{const e=$('fp${i}');if(e){e.focus();e.select()}},60)">Precio diferente</button>`}</div>
+   <div class="li-px">${l.op?`<span class="li-ed"><input class="f li-in" id="fp${i}" inputmode="numeric" aria-label="Precio unitario" value="${l.price||lp}" onchange="lines[${i}].price=num(this.value);drawFactura(fv())"><small>c/u</small>${esp?`<span class="li-tag">Especial</span>`:""}</span><button class="li-lk" onclick="lines[${i}].op=0;delete lines[${i}].price;drawFactura(fv())">Usar precio normal</button>`:`<span>${precioAntes(l,v.tipo)?`<s style="opacity:.6">${cop(precioAntes(l,v.tipo))}</s> `:""}${cop(lp)} c/u${precioAntes(l,v.tipo)?` <b class="g">−${P(l.pid).promo}%</b>`:""} ${libresTxt(l.pid)}</span><button class="li-lk" onclick="lines[${i}].op=1;lines[${i}].price=${lp};drawFactura(fv());setTimeout(()=>{const e=$('fp${i}');if(e){e.focus();e.select()}},60)">Precio diferente</button>`}</div>
    <div class="li-px li-dd"><span>Descuento a este perfume${l.dt==="pct"&&l.dd?` <b class="g">−${cop(l.dd)}</b>`:""}</span><span class="li-ed"><select class="f li-dt" aria-label="Tipo de descuento" onchange="lines[${i}].dt=this.value;lines[${i}].dv=0;lines[${i}].dd=0;drawFactura(fv())"><option value="val" ${l.dt!=="pct"?"selected":""}>$</option><option value="pct" ${l.dt==="pct"?"selected":""}>%</option></select><input class="f li-in" inputmode="numeric" aria-label="Descuento" placeholder="${l.dt==="pct"?"0%":"$0"}" value="${(l.dt==="pct"?l.dv:l.dd)||""}" onchange="ddSet(lines[${i}],this.value,fPr(lines[${i}],'${v.tipo}'));drawFactura(fv())"><small>${l.dt==="pct"?"%":"c/u"}</small></span></div></div>`}).join("")}
   ${lines.some(l=>l.op)?`<p class="hint li-note">🔒 Solo lo ves tú. El cliente ve únicamente el precio final, sin descuentos ni recargos.</p>`:""}
   ${psBox("fadd",lines.length?"Agregar otro producto…":"Buscar y agregar producto…",id=>{const v=fv();const e=lines.find(l=>l.pid===id);if(e)e.qty++;else lines.push({pid:id,qty:1});drawFactura(v);psFocus("fadd")},v.tipo)}
@@ -1469,7 +1471,7 @@ const fv=()=>({c:$("vC").value,t:$("vT").value,dir:$("vDir")?$("vDir").value:"",
 let PVF=null;
 function previewFactura(){const v=fv();if(!lines.length)return $("err").textContent="Agrega al menos un producto.";PVF=v;
   const i=aplicarDesc({id:"Vista previa",fecha:today(),cliente:v.c.trim()||"Cliente",tel:v.t,dir:(v.dir||"").trim(),tipo:v.tipo,metodo:v.e==="pagada"?v.m:"Por definir",estado:v.e,vence:v.e!=="pagada"&&v.vence?v.vence:undefined,notas:(v.n||"").trim(),notaCliente:v.nv,
-    desc:num(v.dv)>0?{t:v.dt,v:num(v.dv)}:null,items:lines.map(l=>{const p=P(l.pid),b=fPr(l,v.tipo),dd=l.dd||0;return{pid:l.pid,name:p.brand+" "+p.name,qty:l.qty,price:b-dd,...(dd?{antes:b}:{})}})});
+    desc:num(v.dv)>0?{t:v.dt,v:num(v.dv)}:null,items:lines.map(l=>{const p=P(l.pid),b=fPr(l,v.tipo),dd=l.dd||0,po=precioAntes(l,v.tipo);return{pid:l.pid,name:p.brand+" "+p.name,qty:l.qty,price:b-dd,...(po||dd?{antes:po||b}:{})}})});
   openSheet(`<h3 class="t">Vista previa</h3><p class="hint">Así la verá el cliente. Todavía no se ha creado.</p>${paper(i)}
   <div class="two" style="margin-top:12px"><button class="btn-line" style="margin:0" onclick="drawFactura(PVF)">← Volver a editar</button><button class="primary" style="margin:0" onclick="saveFactura(PVF)">Crear factura</button></div>`)}
 async function pickFV(inp){const f=inp.files&&inp.files[0];if(!f)return;try{FV.blob=await compress(f);FV.url=URL.createObjectURL(FV.blob);drawFactura(fv())}catch(e){toast("No se pudo leer esa imagen")}}
@@ -1483,7 +1485,7 @@ async function saveFactura(vv){
   const need={};lines.forEach(l=>need[l.pid]=(need[l.pid]||0)+l.qty);
   for(const k in need){if(!esServ(P(k))&&P(k).stock<need[k])return E(`No hay stock suficiente de ${P(k).name} (quedan ${P(k).stock}).`)}
   let nid;try{nid=await nuevoIdFactura()}catch(e){return E("No se pudo crear el número de factura: "+sbErr(e))}
-  const inv=makeInvoice({id:nid,cliente:v.c.trim(),tel:v.t,tipo:v.tipo,metodo:v.e==="pagada"?v.m:"Por definir",estado:v.e,desc:num(v.dv)>0?{t:v.dt,v:num(v.dv)}:null,items:lines.map(l=>{const lp=listPrice(l.pid,v.tipo),pr=fPr(l,v.tipo),dd=l.dd||0;return{pid:l.pid,qty:l.qty,price:pr-dd,antes:dd?pr:0,lista:lp,especial:pr!==lp}})});
+  const inv=makeInvoice({id:nid,cliente:v.c.trim(),tel:v.t,tipo:v.tipo,metodo:v.e==="pagada"?v.m:"Por definir",estado:v.e,desc:num(v.dv)>0?{t:v.dt,v:num(v.dv)}:null,items:lines.map(l=>{const lp=listPrice(l.pid,v.tipo),pr=fPr(l,v.tipo),dd=l.dd||0,po=precioAntes(l,v.tipo);return{pid:l.pid,qty:l.qty,price:pr-dd,antes:po||(dd?pr:0),lista:lp,especial:pr!==lp}})});
   if(v.vence&&v.e!=="pagada"){inv.vence=v.vence;save()}
   if((v.dir||"").trim()){inv.dir=v.dir.trim();save()}
   if(inv.estado==="pagada"){cajaMov("in",inv.total,`Factura ${inv.id} · ${inv.cliente} (pagada)`,{fv:inv.id,pago:1});save()}
