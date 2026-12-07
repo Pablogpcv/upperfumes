@@ -1191,8 +1191,8 @@ function formProducto(id){PF={blob:null,url:null,quitar:false};
   <label class="vis-sw"><input type="checkbox" id="pVis" ${p.oculto?"":"checked"} onchange="this.nextElementSibling.querySelector('small').textContent=this.checked?'Los clientes lo ven en la tienda':'Oculto: solo lo ves tú en Inventario'"><span><b>Visible en la tienda</b><small>${p.oculto?"Oculto: solo lo ves tú en Inventario":"Los clientes lo ven en la tienda"}</small></span></label>
   <label>Foto</label><div id="pfBox" class="pf-box" data-cur="${esc(fotoDe(p))}" data-own="${p.foto?1:""}"></div>
   <div class="two"><div><label>Marca</label><input class="f" id="pB" value="${esc(p.brand)}"></div><div><label>Nombre</label><input class="f" id="pN" value="${esc(p.name)}"></div></div>
-  <div class="two"><div><label>Género</label><select class="f" id="pG">${["Femenino","Masculino","Unisex"].map(o=>`<option ${o===p.g?"selected":""}>${o}</option>`).join("")}</select></div><div><label>Categoría</label><select class="f" id="pC">${["Árabes","Diseñador"].map(o=>`<option ${o===p.cat?"selected":""}>${o}</option>`).join("")}</select></div></div>
-  <div class="two"><div><label>Mililitros</label><input class="f" id="pM" inputmode="numeric" value="${p.ml}"></div><div><label>Stock</label><input class="f" id="pS" inputmode="numeric" value="${p.stock}"></div></div>
+  <div class="two"><div><label>Género</label><select class="f" id="pGe">${["Femenino","Masculino","Unisex"].map(o=>`<option ${o===p.g?"selected":""}>${o}</option>`).join("")}</select></div><div><label>Categoría</label><select class="f" id="pC">${["Árabes","Diseñador"].map(o=>`<option ${o===p.cat?"selected":""}>${o}</option>`).join("")}</select></div></div>
+  <div class="two"><div><label>Mililitros</label><input class="f" id="pM" inputmode="numeric" value="${p.ml}"></div><div><label>Stock</label><input class="f" id="pSt" inputmode="numeric" value="${p.stock}"></div></div>
   <div class="two"><div><label>Precio de compra</label><input class="f" id="pCo" inputmode="numeric" value="${p.compra}"></div><div><label>Precio al público</label><input class="f" id="pPu" inputmode="numeric" value="${p.publico}"></div></div>
   <div class="two"><div><label>Precio al por mayor</label><input class="f" id="pMa" inputmode="numeric" value="${p.mayor}"></div><div><label>Promo (%)</label><input class="f" id="pPr" inputmode="numeric" value="${p.promo||0}"></div></div>
   <label>Dónde se compró (proveedor)</label><input class="f" id="pPv" value="${esc(p.proveedor)}">
@@ -1205,7 +1205,7 @@ async function subirFotoProducto(pid,blob){
   const path=`p${pid}-${Date.now()}.jpg`,{error}=await sb.storage.from("productos").upload(path,blob,{contentType:"image/jpeg",cacheControl:"31536000"});
   if(error)throw error;return sb.storage.from("productos").getPublicUrl(path).data.publicUrl}
 async function saveProducto(id){
-  const v={brand:$("pB").value.trim(),name:$("pN").value.trim(),g:$("pG").value,cat:$("pC").value,ml:num($("pM").value),stock:num($("pS").value),compra:num($("pCo").value),publico:num($("pPu").value),mayor:num($("pMa").value),promo:Math.min(90,num($("pPr").value)),proveedor:$("pPv").value.trim()||"Por definir",oculto:!$("pVis").checked};
+  const v={brand:$("pB").value.trim(),name:$("pN").value.trim(),g:$("pGe").value,cat:$("pC").value,ml:num($("pM").value),stock:num($("pSt").value),compra:num($("pCo").value),publico:num($("pPu").value),mayor:num($("pMa").value),promo:Math.min(90,num($("pPr").value)),proveedor:$("pPv").value.trim()||"Por definir",oculto:!$("pVis").checked};
   if(!v.brand||!v.name)return $("err").textContent="Escribe la marca y el nombre.";
   if(!v.publico&&!v.oculto)return $("err").textContent="Para publicarlo escribe el precio al público (o déjalo oculto).";
   const nid=id||await idLibre();
