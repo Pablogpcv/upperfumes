@@ -215,6 +215,8 @@ function save(){try{if(!CLOUD){localStorage.setItem(KEY,JSON.stringify(S));local
   if(CLOUD&&isAdmin()&&SNAP){clearTimeout(syncT);syncT=setTimeout(sync,500)}}
 /* domicilio / envío: es un servicio, no maneja stock */
 function esServ(p){return !!p&&(p.servicio||/domicil|env[ií]o/i.test((p.brand||"")+" "+(p.name||"")))}
+/* línea de factura que es domicilio (por el producto o por el nombre guardado en la factura) */
+function itServ(x){return esServ(P(x.pid))||/domicil|env[ií]o/i.test(x.name||"")}
 /* ===================== NUBE (Supabase) =====================
    Datos compartidos entre todos los dispositivos. La seguridad la pone la base de datos:
    los clientes solo pueden ver el catálogo y sus propios pedidos; lo de administración solo lo ve un admin. */
@@ -280,10 +282,15 @@ async function cargarAdmin(){
 async function sync(){if(!CLOUD||!isAdmin()||!SNAP)return;if(syncing){syncAgain=true;return}syncing=true;
   try{const N=snapshot(),O=SNAP;
     const nuevos=S.products.filter(p=>O.p[p.id]===undefined),cambian=S.products.filter(p=>O.p[p.id]!==undefined&&N.p[p.id]!==O.p[p.id]);
-    if(nuevos.length){const r=await sb.from("productos").insert(nuevos.map(p=>({id:p.id,data:pubOf(p),stock:p.stock})));if(r.error)throw r.error}
-    if(cambian.length){const r=await sb.from("productos").upsert(cambian.map(p=>({id:p.id,data:pubOf(p)})));if(r.error)throw r.error}
-    for(const p of S.products){if(O.st[p.id]!==undefined&&N.st[p.id]!==O.st[p.id]){const r=await sb.rpc("sumar_stock",{p_id:p.id,p_delta:N.st[p.id]-O.st[p.id]});if(r.error)throw r.error;if(r.data!=null){p.stock=r.data;N.st[p.id]=r.data}}}
-    const pv=S.products.filter(p=>N.pv[p.id]!==O.pv[p.id]);if(pv.length){const r=await sb.from("productos_privado").upsert(pv.map(p=>({id:p.id,data:privOf(p)})));if(r.error)throw r.error}
+    /* productos nuevos de a uno: si ese número ya lo usó otro dispositivo, se le asigna uno libre en vez de trabar todo el guardado */
+    for(const p of nuevos){let r=await sb.from("productos").insert({id:p.id,data:pubOf(p),stock:p.stock});
+      if(r.error&&String(r.error.code)==="23505"){const nid=await idLibre();p.id=nid;r=await sb.from("productos").insert({id:nid,data:pubOf(p),stock:p.stock})}
+      if(r.error)throw r.error;O.p[p.id]=JSON.stringify(pubOf(p));O.st[p.id]=p.stock;N.p[p.id]=O.p[p.id];N.st[p.id]=p.stock}
+    if(cambian.length){const r=await sb.from("productos").upsert(cambian.map(p=>({id:p.id,data:pubOf(p)})));if(r.error)throw r.error;cambian.forEach(p=>O.p[p.id]=N.p[p.id])}
+    /* stock: se marca como guardado apenas se guarda, para que un reintento no lo vuelva a sumar */
+    for(const p of S.products){if(O.st[p.id]!==undefined&&N.st[p.id]!==O.st[p.id]){const r=await sb.rpc("sumar_stock",{p_id:p.id,p_delta:N.st[p.id]-O.st[p.id]});if(r.error)throw r.error;
+      if(r.data!=null){p.stock=r.data;N.st[p.id]=r.data;O.st[p.id]=r.data}else{const {data:f}=await sb.from("productos").select("stock").eq("id",p.id).maybeSingle();if(f){p.stock=f.stock;N.st[p.id]=f.stock;O.st[p.id]=f.stock}}}}
+    const pv=S.products.filter(p=>N.pv[p.id]!==O.pv[p.id]);if(pv.length){const r=await sb.from("productos_privado").upsert(pv.map(p=>({id:p.id,data:privOf(p)})));if(r.error)throw r.error;pv.forEach(p=>O.pv[p.id]=N.pv[p.id])}
     const delP=Object.keys(O.p).filter(id=>N.p[id]===undefined);if(delP.length){const r=await sb.from("productos").delete().in("id",delP.map(Number));if(r.error)throw r.error}
     const fac=S.invoices.filter(i=>N.f[i.id]!==O.f[i.id]);if(fac.length){const r=await sb.from("facturas").upsert(fac.map(i=>({id:i.id,usuario:i.usuario||null,data:i,actualizado:new Date().toISOString()})));if(r.error)throw r.error}
     const delF=Object.keys(O.f).filter(id=>N.f[id]===undefined);if(delF.length){const r=await sb.from("facturas").delete().in("id",delF);if(r.error)throw r.error}
@@ -292,8 +299,11 @@ async function sync(){if(!CLOUD||!isAdmin()||!SNAP)return;if(syncing){syncAgain=
     if(ADM_LEGACY.length){const r=await sb.from("admin_datos").delete().in("clave",ADM_LEGACY);if(r.error)throw r.error;ADM_LEGACY=[]}
     if(N.emp!==O.emp){const r=await sb.from("ajustes").upsert({clave:"empresa",data:S.company});if(r.error)throw r.error}
     SNAP=N;SYNCGEN++;
-  }catch(e){console.warn("sync",e);toast("⚠️ No se pudo guardar en la nube. Reintentando…");clearTimeout(syncT);syncT=setTimeout(sync,6000)}
+  }catch(e){console.warn("sync",e);toast("⚠️ No se pudo guardar en la nube"+(e&&e.message?": "+String(e.message).slice(0,80):"")+". Reintentando…");clearTimeout(syncT);syncT=setTimeout(sync,6000)}
   syncing=false;if(syncAgain){syncAgain=false;sync()}}
+/* número para un producto nuevo: nunca reutiliza uno que ya existió (facturas y compras guardan ese número) */
+async function idLibre(){let m=Math.max(0,...S.products.map(p=>p.id));S.invoices.forEach(i=>(i.items||[]).forEach(x=>{if(+x.pid>m)m=+x.pid}));S.purchases.forEach(c=>its(c).forEach(x=>{if(+x.pid>m)m=+x.pid}));
+  if(CLOUD){try{const {data}=await sb.from("productos").select("id").order("id",{ascending:false}).limit(1);if(data&&data[0]&&data[0].id>m)m=data[0].id}catch(e){}}return m+1}
 async function nuevoIdFactura(){if(!CLOUD){return "FV-"+String(S.seq++).padStart(4,"0")}
   const {data,error}=await sb.rpc("siguiente_factura");if(error)throw error;return data}
 async function refrescarStock(){if(!CLOUD)return;const {data}=await sb.from("productos").select("id,stock");(data||[]).forEach(r=>{const p=P(r.id);if(p)p.stock=r.stock});if(SNAP)(data||[]).forEach(r=>SNAP.st[r.id]=r.stock)}
@@ -1198,7 +1208,7 @@ async function saveProducto(id){
   const v={brand:$("pB").value.trim(),name:$("pN").value.trim(),g:$("pG").value,cat:$("pC").value,ml:num($("pM").value),stock:num($("pS").value),compra:num($("pCo").value),publico:num($("pPu").value),mayor:num($("pMa").value),promo:Math.min(90,num($("pPr").value)),proveedor:$("pPv").value.trim()||"Por definir",oculto:!$("pVis").checked};
   if(!v.brand||!v.name)return $("err").textContent="Escribe la marca y el nombre.";
   if(!v.publico&&!v.oculto)return $("err").textContent="Para publicarlo escribe el precio al público (o déjalo oculto).";
-  const nid=id||Math.max(...S.products.map(p=>p.id))+1;
+  const nid=id||await idLibre();
   if(PF.blob){const b=$("pSave");b.disabled=true;b.textContent="Subiendo foto…";
     try{v.foto=await subirFotoProducto(nid,PF.blob)}catch(e){b.disabled=false;b.textContent="Guardar producto";return $("err").textContent="No se pudo subir la foto: "+sbErr(e)}}
   else if(PF.quitar)v.foto="";
@@ -2210,7 +2220,7 @@ function cuUds(c){const ex=[];its(c).forEach(x=>{for(let k=0;k<(x.qty||0);k++)ex
 /* revisa que cada perfume vendido siga en una factura válida; lo que sobre vuelve a stock */
 function cuSync(){let mod=false;const cnt={};
   cuOrd().forEach(c=>{cuUds(c);if(c._cuMod){delete c._cuMod;mod=true}
-    c.uds.forEach(u=>{if(u.e!=="v")return;const i=S.invoices.find(x=>x.id===u.fv),it=cuFvOk(i)&&i.items.find(x=>x.pid===u.pid),k=u.fv+"|"+u.pid;
+    c.uds.forEach(u=>{if(u.e!=="v")return;const i=S.invoices.find(x=>x.id===u.fv),it=cuFvOk(i)&&i.items.find(x=>x.pid===u.pid&&!itServ(x)),k=u.fv+"|"+u.pid;
       if(!it||(cnt[k]||0)>=it.qty||(i.reserva&&!cuSale(i)&&!u.man)){u.e="s";delete u.fv;delete u.man;mod=true}else cnt[k]=(cnt[k]||0)+1})});
   const viejas=()=>S.invoices.filter(cuFvOk).slice().sort((a,b)=>(a.fecha||"").localeCompare(b.fecha||"")||String(a.id).localeCompare(String(b.id)));
   if(cfg("cuInit").v!==2&&cloudReady&&S.purchases.length&&S.invoices.length){if(cfg("cuInit").f===hoyL()||cfg("cuInit").f==="2026-10-22")S.purchases.forEach(c=>(c.uds||[]).forEach(u=>{if(u.e==="v"){u.e="s";delete u.fv}}));viejas().forEach(i=>cuAuto(i));setCfg("cuInit",{f:hoyL(),v:2});mod=true}
@@ -2219,7 +2229,7 @@ function cuSync(){let mod=false;const cnt={};
   if(mod)save()}
 /* asigna sola cada línea de la factura al perfume en stock de la compra más vieja */
 function cuAuto(i,ini){const msg=[];if(!cuFvOk(i)||(i.reserva&&!cuSale(i)))return msg;const O=cuOrd();O.forEach(cuUds);
-  i.items.forEach(x=>{let ya=0;O.forEach(c=>c.uds.forEach(u=>{if(u.e==="v"&&u.fv===i.id&&u.pid===x.pid)ya++}));
+  i.items.forEach(x=>{if(itServ(x))return;let ya=0;O.forEach(c=>c.uds.forEach(u=>{if(u.e==="v"&&u.fv===i.id&&u.pid===x.pid)ya++}));
     while(ya<x.qty){let hit=null;for(const c of O){const u=c.uds.find(u=>u.e==="s"&&u.pid===x.pid&&(!ini||u.nv));if(u){hit=[c,u];break}}
       if(!hit)break;hit[1].e="v";hit[1].fv=i.id;ya++;msg.push(cuNom(x.pid)+" → Compra "+cuNumDe(hit[0].id))}});
   return msg}
@@ -2356,7 +2366,7 @@ function cuEnvio(i){if(!i.reserva)return;cuSync();cuAuto(i)}
 function cuReservas(){const fv={},un=new Map(),O=cuOrd();O.forEach(cuUds);
   const libres=[];O.forEach(c=>c.uds.forEach(u=>{if(u.e==="s")libres.push(u)}));
   S.invoices.filter(i=>i.reserva&&cuFvOk(i)&&!cuSale(i)).sort((a,b)=>(a.fecha||"").localeCompare(b.fecha||"")||String(a.id).localeCompare(String(b.id))).forEach(i=>{fv[i.id]={};
-    i.items.forEach(x=>{if(esServ(P(x.pid)))return;let ya=0;O.forEach(c=>c.uds.forEach(u=>{if(u.e==="v"&&u.fv===i.id&&u.pid===x.pid)ya++}));let ok=ya,need=x.qty-ya;
+    i.items.forEach(x=>{if(itServ(x))return;let ya=0;O.forEach(c=>c.uds.forEach(u=>{if(u.e==="v"&&u.fv===i.id&&u.pid===x.pid)ya++}));let ok=ya,need=x.qty-ya;
       for(const u of libres){if(need<=0)break;if(u.pid===x.pid&&!un.has(u)){un.set(u,i.id);ok++;need--}}
       fv[i.id][x.pid]={ok,falta:Math.max(0,need)}})});
   return{fv,un}}
@@ -2366,7 +2376,7 @@ function reservaBox(i){if(!i.reserva||!cuFvOk(i)||cuSale(i)||!isAdmin())return "
 /* ¿lo tenemos en stock? (solo para pedidos sin enviar) */
 let RSC=null,RST=0;const rsCache=()=>{if(!RSC||Date.now()-RST>1500){RSC=cuReservas();RST=Date.now()}return RSC};
 /* por perfume: cuántos de esa factura tenemos (apartados o ya asignados de una compra) */
-function stockItems(i){const r=rsCache().fv[i.id];return i.items.filter(x=>!esServ(P(x.pid))).map(x=>{let ok;if(r&&r[x.pid])ok=r[x.pid].ok;else{ok=0;S.purchases.forEach(c=>(c.uds||[]).forEach(u=>{if(u.e==="v"&&u.fv===i.id&&u.pid===x.pid)ok++}))}return{name:x.name,qty:x.qty,ok:Math.min(ok,x.qty)}})}
+function stockItems(i){const r=rsCache().fv[i.id];return i.items.filter(x=>!itServ(x)).map(x=>{let ok;if(r&&r[x.pid])ok=r[x.pid].ok;else{ok=0;S.purchases.forEach(c=>(c.uds||[]).forEach(u=>{if(u.e==="v"&&u.fv===i.id&&u.pid===x.pid)ok++}))}return{name:x.name,qty:x.qty,ok:Math.min(ok,x.qty)}})}
 function stockPill(i){if(!isAdmin()||i.estado==="anulada"||cuSale(i)||!S.purchases.length)return "";if(!stockItems(i).some(x=>x.ok))return "";
   return ` <span class="pill ok st-pill" role="button" tabindex="0" onclick="stockLista(event,'${i.id}')">En stock</span>`}
 function stockLista(ev,id){ev.stopPropagation();const row=ev.target.closest(".row"),nx=row&&row.nextElementSibling;
